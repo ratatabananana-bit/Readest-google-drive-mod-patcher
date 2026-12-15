@@ -1,174 +1,144 @@
+diff --git a/apps/readest-app/.env.tauri b/apps/readest-app/.env.tauri
+index 6ec11f3..8796d1a 100644
+--- a/apps/readest-app/.env.tauri
++++ b/apps/readest-app/.env.tauri
+@@ -1,3 +1,3 @@
+ NEXT_PUBLIC_APP_PLATFORM=tauri
+ 
+-DBUS_ID=com.bilingify.readest
++DBUS_ID=com.readestgmod.app
+diff --git a/apps/readest-app/src-tauri/build.rs b/apps/readest-app/src-tauri/build.rs
+index 292e48a..a92a78e 100644
+--- a/apps/readest-app/src-tauri/build.rs
++++ b/apps/readest-app/src-tauri/build.rs
+@@ -204,6 +204,9 @@ fn build_windows_thumbnail() {
+     let profile = env::var("PROFILE").unwrap_or_else(|_| "debug".into());
+ 
+     let mut cmd = Command::new(env::var("CARGO").unwrap_or("cargo".into()));
++    // Clear CARGO_TARGET_DIR so nested cargo does not deadlock on the parent
++    // cargo's target-dir lock and writes the DLL where candidate_paths expects it.
++    cmd.env_remove("CARGO_TARGET_DIR");
+     cmd.arg("build")
+         .arg("--package")
+         .arg("windows_thumbnail")
+diff --git a/apps/readest-app/src-tauri/plugins/tauri-plugin-native-bridge/src/desktop.rs b/apps/readest-app/src-tauri/plugins/tauri-plugin-native-bridge/src/desktop.rs
+index 21da9ae..8004bf4 100644
+--- a/apps/readest-app/src-tauri/plugins/tauri-plugin-native-bridge/src/desktop.rs
++++ b/apps/readest-app/src-tauri/plugins/tauri-plugin-native-bridge/src/desktop.rs
+@@ -675,7 +675,7 @@ impl<R: Runtime> NativeBridge<R> {
+     }
+ }
+ 
+-const KEYRING_SERVICE: &str = "Readest Safe Storage";
++const KEYRING_SERVICE: &str = "Readest GMod Safe Storage";
+ const KEYRING_USER: &str = "default";
+ 
+ fn keyring_entry() -> std::result::Result<keyring_core::Entry, keyring_core::Error> {
+diff --git a/apps/readest-app/src-tauri/src/lib.rs b/apps/readest-app/src-tauri/src/lib.rs
+index bf06c46..9f4220c 100644
+--- a/apps/readest-app/src-tauri/src/lib.rs
++++ b/apps/readest-app/src-tauri/src/lib.rs
+@@ -437,21 +437,10 @@ fn compute_updater_disabled(
+ 
+ #[cfg(desktop)]
+ fn updater_disabled() -> bool {
+-    let env_disable = std::env::var("READEST_DISABLE_UPDATER").is_ok();
+-    #[cfg(target_os = "linux")]
+-    {
+-        let is_flatpak =
+-            std::env::var("FLATPAK_ID").is_ok() || std::path::Path::new("/.flatpak-info").exists();
+-        let is_appimage = std::env::var("APPIMAGE").is_ok()
+-            || std::env::current_exe()
+-                .map(|path| path.to_string_lossy().contains("/tmp/.mount_"))
+-                .unwrap_or(false);
+-        compute_updater_disabled(env_disable, true, is_flatpak, is_appimage)
+-    }
+-    #[cfg(not(target_os = "linux"))]
+-    {
+-        compute_updater_disabled(env_disable, false, false, false)
+-    }
++    // Readest GMod: always disable the official in-app updater so upstream
++    // releases can never overwrite this modded installation.
++    let _ = compute_updater_disabled;
++    true
+ }
+ 
+ // Authoritative source of truth for the frontend `hasUpdater` capability.
+@@ -536,7 +525,7 @@ type AppRuntime = tauri_runtime_cef::CefRuntime;
+ type AppRuntime = tauri::Wry;
+ 
+ #[cfg(desktop)]
+-const SINGLE_INSTANCE_DBUS_ID: &str = "com.bilingify.readest";
++const SINGLE_INSTANCE_DBUS_ID: &str = "com.readestgmod.app";
+ 
+ #[cfg_attr(mobile, tauri::mobile_entry_point)]
+ #[cfg_attr(
 diff --git a/apps/readest-app/src-tauri/tauri.conf.json b/apps/readest-app/src-tauri/tauri.conf.json
-index c4f9a8a88..90d75bdc1 100644
+index bcbd0ff..5aa8809 100644
 --- a/apps/readest-app/src-tauri/tauri.conf.json
 +++ b/apps/readest-app/src-tauri/tauri.conf.json
 @@ -1,8 +1,8 @@
  {
    "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
 -  "productName": "Readest",
-+  "productName": "Readest GMod",
-   "mainBinaryName": "readest",
+-  "mainBinaryName": "readest",
 -  "identifier": "com.bilingify.readest",
++  "productName": "Readest GMod",
++  "mainBinaryName": "readest-gmod",
 +  "identifier": "com.readestgmod.app",
    "version": "../package.json",
    "build": {
      "frontendDist": "../out",
-diff --git a/apps/readest-app/src/__tests__/app/library/library-sign-in-gate.test.ts b/apps/readest-app/src/__tests__/app/library/library-sign-in-gate.test.ts
-new file mode 100644
-index 000000000..178b7c484
---- /dev/null
-+++ b/apps/readest-app/src/__tests__/app/library/library-sign-in-gate.test.ts
-@@ -0,0 +1,22 @@
-+import { describe, expect, it } from 'vitest';
-+import type { SystemSettings } from '@/types/settings';
-+import { requiresSignInToSyncLibrary } from '@/app/library/utils/libraryUtils';
-+
-+const NO_CLOUD = {} as SystemSettings;
-+const GOOGLE_DRIVE_CONNECTED = { googleDrive: { enabled: true } } as SystemSettings;
-+
-+describe('requiresSignInToSyncLibrary', () => {
-+  it('never diverts a signed-in user to the login screen', () => {
-+    expect(requiresSignInToSyncLibrary(NO_CLOUD, true)).toBe(false);
-+  });
-+
-+  it('sends a signed-out user with no cloud of their own to sign in', () => {
-+    expect(requiresSignInToSyncLibrary(NO_CLOUD, false)).toBe(true);
-+  });
-+
-+  // Also guards the paywall flip: with the premium gate on, a free user's Drive
-+  // backend is paused and this would demand a sign-in instead of syncing.
-+  it('lets a signed-out free user sync through their own Google Drive', () => {
-+    expect(requiresSignInToSyncLibrary(GOOGLE_DRIVE_CONNECTED, false)).toBe(false);
-+  });
-+});
-diff --git a/apps/readest-app/src/__tests__/app/library/recent-shelf-hide.test.tsx b/apps/readest-app/src/__tests__/app/library/recent-shelf-hide.test.tsx
-new file mode 100644
-index 000000000..8e8d603a8
---- /dev/null
-+++ b/apps/readest-app/src/__tests__/app/library/recent-shelf-hide.test.tsx
-@@ -0,0 +1,117 @@
-+import { afterEach, describe, expect, it, vi } from 'vitest';
-+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-+
-+vi.mock('@/hooks/useTranslation', () => ({
-+  useTranslation: () => (key: string) => key,
-+}));
-+
-+// The keydown hook pulls in EnvContext + device store, which these tests don't
-+// exercise; stub it to a no-op ref.
-+vi.mock('@/hooks/useKeyDownActions', () => ({
-+  useKeyDownActions: () => ({ current: null }),
-+}));
-+
-+import SelectModeActions from '@/app/library/components/SelectModeActions';
-+import { canHideFromRecentShelf, selectRecentShelfBooks } from '@/app/library/utils/libraryUtils';
-+import { Book } from '@/types/book';
-+
-+afterEach(cleanup);
-+
-+const SHELF_SIZE = 10;
-+const HIDDEN_AT = 5_000;
-+
-+/** A book that is being read (has progress), last updated at `updatedAt`. */
-+const readingBook = (hash: string, updatedAt: number): Book =>
-+  ({
-+    hash,
-+    format: 'EPUB',
-+    title: hash,
-+    author: '',
-+    createdAt: 0,
-+    updatedAt,
-+    progress: [1, 100],
-+  }) as Book;
-+
-+const hashesOf = (books: Book[]) => books.map((book) => book.hash);
-+
-+describe('selectRecentShelfBooks with hidden books', () => {
-+  it('leaves a hidden book off the shelf until it is read again', () => {
-+    const hidden = readingBook('hidden', HIDDEN_AT - 1);
-+    const visible = readingBook('visible', HIDDEN_AT - 2);
-+
-+    const shelf = selectRecentShelfBooks([hidden, visible], SHELF_SIZE, { hidden: HIDDEN_AT });
-+
-+    expect(hashesOf(shelf)).toEqual(['visible']);
-+  });
-+
-+  it('brings a hidden book back once its updatedAt moves past the hide time', () => {
-+    const readAgain = readingBook('read-again', HIDDEN_AT + 1);
-+
-+    const shelf = selectRecentShelfBooks([readAgain], SHELF_SIZE, { 'read-again': HIDDEN_AT });
-+
-+    expect(hashesOf(shelf)).toEqual(['read-again']);
-+  });
-+});
-+
-+describe('canHideFromRecentShelf', () => {
-+  const shelf = [readingBook('a', 1), readingBook('b', 2)];
-+
-+  it('is false when nothing is selected', () => {
-+    expect(canHideFromRecentShelf([], shelf)).toBe(false);
-+  });
-+
-+  it('is true when every selected book is on the shelf', () => {
-+    expect(canHideFromRecentShelf(['a', 'b'], shelf)).toBe(true);
-+  });
-+
-+  it('is false when any selected item is not on the shelf, so a hide never skips part of it', () => {
-+    expect(canHideFromRecentShelf(['a', 'grid-only'], shelf)).toBe(false);
-+  });
-+});
-+
-+describe('SelectModeActions "Hide" action', () => {
-+  const noop = () => {};
-+  const baseProps = {
-+    selectedBooks: ['0123456789abcdef0123456789abcdef'],
-+    safeAreaBottom: 0,
-+    onOpen: noop,
-+    onGroup: noop,
-+    onDetails: noop,
-+    onStatus: noop,
-+    onDownload: noop,
-+    onSend: noop,
-+    onDelete: noop,
-+    onCancel: noop,
-+  };
-+
-+  const hideButton = () => screen.getByText('Hide').closest('button') as HTMLButtonElement;
-+
-+  it('is absent unless the recently-read shelf is showing', () => {
-+    render(<SelectModeActions {...baseProps} />);
-+
-+    expect(screen.queryByText('Hide')).toBeNull();
-+  });
-+
-+  it('is disabled when the selection cannot be hidden from the shelf', () => {
-+    render(<SelectModeActions {...baseProps} hideFromRecentEnabled canHideFromRecent={false} />);
-+
-+    expect(hideButton().className).toContain('btn-disabled');
-+  });
-+
-+  it('hides the selection when enabled and clicked', () => {
-+    const onHideFromRecent = vi.fn();
-+    render(
-+      <SelectModeActions
-+        {...baseProps}
-+        hideFromRecentEnabled
-+        canHideFromRecent
-+        onHideFromRecent={onHideFromRecent}
-+      />,
-+    );
-+
-+    expect(hideButton().className).not.toContain('btn-disabled');
-+    fireEvent.click(hideButton());
-+
-+    expect(onHideFromRecent).toHaveBeenCalledOnce();
-+  });
-+});
+@@ -192,7 +192,7 @@
+         "rank": "Owner"
+       }
+     ],
+-    "createUpdaterArtifacts": true
++    "createUpdaterArtifacts": false
+   },
+   "plugins": {
+     "fs": {
+@@ -231,11 +231,11 @@
+           "appLink": true
+         },
+         {
+-          "scheme": ["readest"],
++          "scheme": ["readest-gmod"],
+           "appLink": false
+         },
+         {
+-          "scheme": ["readest-onedrive"],
++          "scheme": ["readest-gmod-onedrive"],
+           "appLink": false
+         },
+         {
+@@ -245,18 +245,15 @@
+       ],
+       "desktop": {
+         "schemes": [
+-          "readest",
+-          "readest-onedrive",
++          "readest-gmod",
++          "readest-gmod-onedrive",
+           "com.googleusercontent.apps.209390247301-ctpmep68ppfa56r1b8tr35e4qi4p60kq"
+         ]
+       }
+     },
+     "updater": {
+       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJFMEQ1QjE2OEU1NEIzNTEKUldSUnMxU09GbHNOdmpEaWFMT1crRFpEV2VORzQ2MklxaFc0M1R0ci9xY2c1bENXS0xhM1R1L2sK",
+-      "endpoints": [
+-        "https://download.readest.com/releases/latest.json",
+-        "https://github.com/readest/readest/releases/latest/download/latest.json"
+-      ]
++      "endpoints": []
+     },
+     "webview-upgrade": {
+       "minUpgradeMajor": 121,
 diff --git a/apps/readest-app/src/__tests__/components/settings/cloudSync.test.ts b/apps/readest-app/src/__tests__/components/settings/cloudSync.test.ts
-index e937f3708..76eebd1ab 100644
+index ee140fd..dc7e86c 100644
 --- a/apps/readest-app/src/__tests__/components/settings/cloudSync.test.ts
 +++ b/apps/readest-app/src/__tests__/components/settings/cloudSync.test.ts
-@@ -31,12 +31,13 @@ describe('isCloudSyncInPlan', () => {
+@@ -38,12 +38,13 @@ describe('isCloudSyncInPlan', () => {
  });
  
  describe('isCloudSyncAllowed (premium paywall)', () => {
@@ -186,205 +156,44 @@ index e937f3708..76eebd1ab 100644
    });
  });
  
-@@ -288,8 +289,4 @@ describe('isCloudSyncAllowed — customization unlock', () => {
-   test('entitles a grandfathered storage buyer, who carries the flag', () => {
-     expect(isCloudSyncAllowed('purchase', true)).toBe(true);
-   });
--
--  test('does not entitle a storage-only buyer after the grace period', () => {
--    expect(isCloudSyncAllowed('purchase', false)).toBe(false);
--  });
- });
-diff --git a/apps/readest-app/src/__tests__/services/sync/file/runLibrarySync.test.ts b/apps/readest-app/src/__tests__/services/sync/file/runLibrarySync.test.ts
-index 4a4cb8310..e0619d446 100644
---- a/apps/readest-app/src/__tests__/services/sync/file/runLibrarySync.test.ts
-+++ b/apps/readest-app/src/__tests__/services/sync/file/runLibrarySync.test.ts
-@@ -310,9 +310,10 @@ describe('getReadyFileSyncBackends', () => {
-     expect(getReadyFileSyncBackends(settings)).toEqual(['webdav', 'gdrive']);
-   });
- 
--  test('excludes everything when the plan gate pauses third-party sync', () => {
-+  // Readest GMod: the paywall switch is off, so a free plan never pauses its own cloud.
-+  test('keeps third-party sync on a free plan', () => {
-     setCachedUserPlan('free');
--    expect(getReadyFileSyncBackends(settings)).toEqual([]);
-+    expect(getReadyFileSyncBackends(settings)).toEqual(['webdav', 'gdrive']);
-   });
- 
-   test('rules icloud out off Apple platforms (canBackendRun false)', () => {
-diff --git a/apps/readest-app/src/app/library/components/Bookshelf.tsx b/apps/readest-app/src/app/library/components/Bookshelf.tsx
-index b37bf30aa..d9dc9ec30 100644
---- a/apps/readest-app/src/app/library/components/Bookshelf.tsx
-+++ b/apps/readest-app/src/app/library/components/Bookshelf.tsx
-@@ -25,6 +25,7 @@ import { useEnv } from '@/context/EnvContext';
- import { useThemeStore } from '@/store/themeStore';
- import { useAutoFocus } from '@/hooks/useAutoFocus';
- import { useSettingsStore } from '@/store/settingsStore';
-+import { saveSysSettings } from '@/helpers/settings';
- import { isAbsBookOrphaned, useABSServerStore } from '@/store/absServerStore';
- import { useLibraryStore } from '@/store/libraryStore';
- import { selectActiveBookDownloadProgress, useTransferStore } from '@/store/transferStore';
-@@ -48,6 +49,7 @@ import {
-   resolveEffectiveSecondarySort,
-   resolveCurrentShelfBooks,
-   selectDownloadableBooks,
-+  canHideFromRecentShelf,
-   selectRecentShelfBooks,
-   withReadingStatus,
-   withTimeRemainingLast,
-@@ -129,6 +131,9 @@ type BookshelfListContext = {
- 
- const DEFAULT_FOOTER_HEIGHT = 34;
- 
-+/** Lifetime of the confirmation toast after hiding books from the recent shelf (ms). */
-+const RECENT_SHELF_HIDE_TOAST_MS = 2000;
-+
- const BookshelfFooter = ({ context }: { context?: BookshelfListContext }) => (
-   <div style={{ height: context?.footerHeight ?? DEFAULT_FOOTER_HEIGHT }} />
- );
-@@ -845,8 +850,13 @@ const Bookshelf: React.FC<BookshelfProps> = ({
-   // Flat recency slice of the whole library, independent of the main shelf's
-   // sort/grouping. Built from `visibleBooks` (not the sorted/filtered items).
-   const recentBooks = useMemo(
--    () => selectRecentShelfBooks(visibleBooks, RECENT_SHELF_BOOK_COUNT),
--    [visibleBooks],
-+    () =>
-+      selectRecentShelfBooks(
-+        visibleBooks,
-+        RECENT_SHELF_BOOK_COUNT,
-+        settings.libraryRecentShelfHiddenAt,
-+      ),
-+    [visibleBooks, settings.libraryRecentShelfHiddenAt],
-   );
- 
-   // Cover transfer overlay progress for every book on screen, from both
-@@ -867,6 +877,21 @@ const Bookshelf: React.FC<BookshelfProps> = ({
-   const showRecentShelf =
-     settings.libraryRecentShelfEnabled && !queryTerm && !groupId && recentBooks.length > 0;
- 
-+  // Select-mode "Hide": drops the selected books off the recently-read shelf
-+  // until each is read again (see `selectRecentShelfBooks`' `hiddenAt`).
-+  const hideSelectedFromRecentShelf = async () => {
-+    const hiddenAt = { ...settings.libraryRecentShelfHiddenAt };
-+    const now = Date.now();
-+    for (const hash of getSelectedBooks()) hiddenAt[hash] = now;
-+    handleSetSelectMode(false);
-+    await saveSysSettings(envConfig, 'libraryRecentShelfHiddenAt', hiddenAt);
-+    eventDispatcher.dispatch('toast', {
-+      type: 'info',
-+      message: _('Hidden from Recently read until opened again'),
-+      timeout: RECENT_SHELF_HIDE_TOAST_MS,
-+    });
-+  };
-+
-   const recentShelfHeader = useMemo(
-     () =>
-       showRecentShelf ? (
-@@ -1110,6 +1135,9 @@ const Bookshelf: React.FC<BookshelfProps> = ({
-           sendNearbyEnabled={isTauriAppPlatform() && isLocalSendEnabled()}
-           onSendNearby={sendSelectedNearby}
-           canDownload={downloadableBooks.length > 0}
-+          hideFromRecentEnabled={showRecentShelf}
-+          canHideFromRecent={canHideFromRecentShelf(selectedBooks, recentBooks)}
-+          onHideFromRecent={hideSelectedFromRecentShelf}
-           onOpen={openSelectedBooks}
-           onGroup={groupSelectedBooks}
-           onDetails={openBookDetails}
-diff --git a/apps/readest-app/src/app/library/components/SelectModeActions.tsx b/apps/readest-app/src/app/library/components/SelectModeActions.tsx
-index 2785bebc3..c3ec1c9b4 100644
---- a/apps/readest-app/src/app/library/components/SelectModeActions.tsx
-+++ b/apps/readest-app/src/app/library/components/SelectModeActions.tsx
-@@ -7,6 +7,7 @@ import {
-   MdInfoOutline,
-   MdCheckCircleOutline,
-   MdOutlineCloudDownload,
-+  MdVisibilityOff,
-   MdWifiTethering,
- } from 'react-icons/md';
- import { IoShareSocialOutline } from 'react-icons/io5';
-@@ -33,6 +34,12 @@ interface SelectModeActionsProps {
-   onStatus: () => void;
-   // Queues every cloud-only book in the selection, groups included (#5244).
-   onDownload: () => void;
-+  // Hidden unless the recently-read shelf is showing. Disabled unless every
-+  // selected book is on that shelf. Hides the selection from the shelf until
-+  // each book is read again.
-+  hideFromRecentEnabled?: boolean;
-+  canHideFromRecent?: boolean;
-+  onHideFromRecent?: () => void;
-   // The macOS / iPad share popover is anchored to the selected book's
-   // cover (located via its data-book-hash attribute), not to this
-   // button — the user's visual focus is on the cover they just tapped.
-@@ -61,6 +68,9 @@ const SelectModeActions: React.FC<SelectModeActionsProps> = ({
-   onDetails,
-   onStatus,
-   onDownload,
-+  hideFromRecentEnabled = false,
-+  canHideFromRecent = false,
-+  onHideFromRecent,
-   onSend,
-   sendNearbyEnabled = false,
-   onSendNearby,
-@@ -163,6 +173,18 @@ const SelectModeActions: React.FC<SelectModeActionsProps> = ({
-           <MdOutlineCloudDownload />
-           <div>{_('Download')}</div>
-         </button>
-+        {hideFromRecentEnabled && (
-+          <button
-+            onClick={onHideFromRecent}
-+            className={clsx(
-+              'flex flex-col items-center justify-center gap-1',
-+              !canHideFromRecent && 'btn-disabled opacity-50',
-+            )}
-+          >
-+            <MdVisibilityOff />
-+            <div>{_('Hide')}</div>
-+          </button>
-+        )}
-         {sendEnabled && (
-           <button
-             onClick={onSend}
 diff --git a/apps/readest-app/src/app/library/components/SettingsMenu.tsx b/apps/readest-app/src/app/library/components/SettingsMenu.tsx
-index 6a04667b3..3a14a3336 100644
+index afbb4aa..040eb1c 100644
 --- a/apps/readest-app/src/app/library/components/SettingsMenu.tsx
 +++ b/apps/readest-app/src/app/library/components/SettingsMenu.tsx
-@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
- import { PiUserCircle, PiUserCircleCheck, PiGear } from 'react-icons/pi';
+@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
+ import { PiUserCircle, PiUserCircleCheck, PiGear, PiChartBar, PiCardsThree } from 'react-icons/pi';
  import { PiSun, PiMoon } from 'react-icons/pi';
  import { TbSunMoon } from 'react-icons/tb';
 -import { MdCloudSync, MdSync, MdSyncProblem, MdOutlineSensors } from 'react-icons/md';
 +import { MdCloudDone, MdCloudSync, MdSync, MdSyncProblem, MdOutlineSensors } from 'react-icons/md';
  
+ import { useAppRouter } from '@/hooks/useAppRouter';
  import { isTauriAppPlatform, isWebAppPlatform } from '@/services/environment';
- import { DOWNLOAD_READEST_URL } from '@/services/constants';
-@@ -14,7 +14,10 @@ import { useAuth } from '@/context/AuthContext';
- import { useEnv } from '@/context/EnvContext';
- import { useThemeStore } from '@/store/themeStore';
- import { useQuotaStats } from '@/hooks/useQuotaStats';
--import { isReadestCloudEnabled } from '@/services/sync/cloudSyncProvider';
-+import {
-+  cloudProvidersDisplayName,
-+  isReadestCloudEnabled,
-+} from '@/services/sync/cloudSyncProvider';
- import { useLibraryStore } from '@/store/libraryStore';
+@@ -21,6 +21,7 @@ import { useLibraryStore } from '@/store/libraryStore';
  import { useSettingsStore } from '@/store/settingsStore';
  import { useTranslation } from '@/hooks/useTranslation';
-@@ -284,6 +287,14 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
+ import { useCloudSyncStatus } from '@/hooks/useCloudSyncStatus';
++import { cloudProvidersDisplayName } from '@/services/sync/cloudSyncProvider';
+ import { useResponsiveSize } from '@/hooks/useResponsiveSize';
+ import { useTransferQueue } from '@/hooks/useTransferQueue';
+ import { navigateToLogin, navigateToProfile } from '@/utils/nav';
+@@ -294,6 +295,15 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
    // object with esprima, which chokes on TypeScript's `!` non-null assertion.
    const firstProviderName = syncStatus.providers[0]?.name ?? '';
  
-+  // A third-party cloud that can sync right now stands in for a Readest account:
-+  // it un-gates the "signed-in"-style account block (transfers + sync row) for a
-+  // cloud-only user who has no Readest account.
++  // Readest GMod: a third-party cloud that can sync right now stands in for a
++  // Readest account, un-gating the sync status row without requiring Readest login.
 +  const isCloudConnected = fileBackendCount > 0;
 +  const connectedCloudName = cloudProvidersDisplayName(
-+    syncStatus.providers.map((p) => p.kind).filter((kind) => kind !== 'readest'),
++    syncStatus.providers
++      .map((p) => p.kind)
++      .filter((kind) => kind !== 'readest' && kind !== 'hardcover'),
 +  );
 +
    return (
      <Menu
        className={clsx(
-@@ -292,20 +303,26 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
+@@ -302,20 +312,26 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
        )}
        onCancel={() => setIsDropdownOpen?.(false)}
      >
@@ -419,165 +228,38 @@ index 6a04667b3..3a14a3336 100644
              )
            }
          >
-@@ -360,7 +377,7 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
-                 <Quota quotas={quotas} labelClassName='h-10 pl-3 pr-2' />
+@@ -355,8 +371,8 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
+                 <Quota quotas={quotas} labelClassName='h-10 ps-3 pe-2' />
                </button>
-             ) : null}
+             )}
 -            <MenuItem label={_('Account')} onClick={handleUserProfile} />
+-            <MenuItem label={_('Sign Out')} onClick={onLogout} />
 +            {user && <MenuItem label={_('Account')} onClick={handleUserProfile} />}
++            {user && <MenuItem label={_('Sign Out')} onClick={onLogout} />}
+             <MenuItem label={_('Sync Settings')} onClick={handleSyncSettings} />
            </ul>
          </MenuItem>
-       ) : (
-diff --git a/apps/readest-app/src/app/library/page.tsx b/apps/readest-app/src/app/library/page.tsx
-index bda5476f2..cb1c5d4aa 100644
---- a/apps/readest-app/src/app/library/page.tsx
-+++ b/apps/readest-app/src/app/library/page.tsx
-@@ -108,6 +108,7 @@ import {
-   ensureLibraryGroupByType,
-   findGroupById,
-   getBreadcrumbs,
-+  requiresSignInToSyncLibrary,
- } from './utils/libraryUtils';
- import Spinner from '@/components/Spinner';
- import LibraryHeader from './components/LibraryHeader';
-@@ -393,10 +394,14 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
-   useInboxDrainer();
-   const { isDragging } = useDragDropImport();
- 
-+  // Pulling down means "sync now". It only diverts to the login screen when
-+  // signing in is the ONLY way this refresh could sync anything — `pullLibrary`
-+  // runs its file pass without a Readest account, so a user synced to their own
-+  // cloud must get that sync rather than a sign-in prompt.
-   usePullToRefresh(
-     scrollRef,
-     async () => {
--      if (!user) {
-+      if (requiresSignInToSyncLibrary(settings, !!user)) {
-         navigateToLogin(router);
-         return;
-       }
-@@ -404,7 +409,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
-       checkOPDSSubscriptions(true);
-     },
-     async () => {
--      if (!user) {
-+      if (requiresSignInToSyncLibrary(settings, !!user)) {
-         navigateToLogin(router);
-         return;
-       }
-diff --git a/apps/readest-app/src/app/library/utils/libraryUtils.ts b/apps/readest-app/src/app/library/utils/libraryUtils.ts
-index c070d121b..f035fa79b 100644
---- a/apps/readest-app/src/app/library/utils/libraryUtils.ts
-+++ b/apps/readest-app/src/app/library/utils/libraryUtils.ts
-@@ -3,7 +3,9 @@ import {
-   LibraryGroupByType,
-   LibrarySecondarySortByType,
-   LibrarySortByType,
-+  type SystemSettings,
- } from '@/types/settings';
-+import { getActiveFileSyncBackends } from '@/services/sync/cloudSyncProvider';
- import {
-   formatAuthors,
-   formatTitle,
-@@ -413,6 +415,15 @@ export const createBookSorter =
-     return compareBookByKey(a, b, secondarySortBy, uiLanguage) * (secondaryAscending ? 1 : -1);
-   };
- 
-+/**
-+ * Whether a book should appear in the recently-read shelf: it must be currently
-+ * being read (see `isCurrentlyReadingBook`) and not currently hidden — a book is
-+ * hidden while its `updatedAt` hasn't moved past the moment the user hid it;
-+ * reading it again bumps `updatedAt` so it returns to the shelf.
-+ */
-+const isRecentShelfBookVisible = (book: Book, hiddenAt: Record<string, number>): boolean =>
-+  isCurrentlyReadingBook(book) && book.updatedAt > (hiddenAt[book.hash] ?? 0);
-+
- /**
-  * Pick the books for the recently-read shelf: most-recently-read first, capped
-  * at `count`. Only currently-reading books qualify (see `isCurrentlyReadingBook`):
-@@ -421,15 +432,46 @@ export const createBookSorter =
-  * existing sort convention. NB: `updatedAt` is last-modified (also bumped by
-  * status/metadata edits and sync), not strictly last-read. Independent of the
-  * main shelf's sort/grouping — always a flat, recency slice.
-+ *
-+ * @param hiddenAt - Per-book hide timestamps (`libraryRecentShelfHiddenAt`);
-+ *   a book is excluded until its `updatedAt` moves past its entry here.
-  */
--export const selectRecentShelfBooks = (books: Book[], count: number): Book[] => {
-+export const selectRecentShelfBooks = (
-+  books: Book[],
-+  count: number,
-+  hiddenAt: Record<string, number> = {},
-+): Book[] => {
-   const byRecency = createBookSorter(LibrarySortByType.Updated, '');
-   return books
--    .filter(isCurrentlyReadingBook)
-+    .filter((book) => isRecentShelfBookVisible(book, hiddenAt))
-     .sort((a, b) => -byRecency(a, b))
-     .slice(0, count);
- };
- 
-+/**
-+ * Whether the select-mode "Hide" action applies: something is selected and every
-+ * selected id is a book on the recently-read shelf. All-or-nothing, so the
-+ * action never silently skips part of a selection made in the main grid.
-+ */
-+export const canHideFromRecentShelf = (selectedIds: string[], shelfBooks: Book[]): boolean => {
-+  const shelfHashes = new Set(shelfBooks.map((book) => book.hash));
-+  return selectedIds.length > 0 && selectedIds.every((id) => shelfHashes.has(id));
-+};
-+
-+/**
-+ * Whether a library refresh can only sync by signing into a Readest account —
-+ * i.e. whether a refresh surface should show the login screen instead of
-+ * syncing. True only when there is no account AND no third-party file backend:
-+ * `pullLibrary`'s file pass has no Readest-account dependency, so a user who
-+ * connected their own cloud (Google Drive / WebDAV / S3 / OneDrive) and has no
-+ * Readest account must get their sync, not a login prompt. Gating on `user`
-+ * alone would replace the sync they asked for with a sign-in they don't need.
-+ */
-+export const requiresSignInToSyncLibrary = (
-+  settings: SystemSettings | null | undefined,
-+  isSignedIn: boolean,
-+): boolean => !isSignedIn && getActiveFileSyncBackends(settings).length === 0;
-+
- /**
-  * Build a `groupName -> max(book.updatedAt)` map for all groups touched by
-  * the given books. Each book bumps both its direct group and every ancestor
-diff --git a/apps/readest-app/src/services/constants.ts b/apps/readest-app/src/services/constants.ts
-index aa73b71dd..c6e01fe26 100644
---- a/apps/readest-app/src/services/constants.ts
-+++ b/apps/readest-app/src/services/constants.ts
-@@ -224,6 +224,7 @@ export const DEFAULT_SYSTEM_SETTINGS: Partial<SystemSettings> = {
-   librarySkeuomorphicCovers: false,
-   libraryHideCovers: false,
-   libraryRecentShelfEnabled: false,
-+  libraryRecentShelfHiddenAt: {},
- 
-   metadataSeriesCollapsed: false,
-   metadataOthersCollapsed: false,
-diff --git a/apps/readest-app/src/types/settings.ts b/apps/readest-app/src/types/settings.ts
-index 7ab645f58..08894d0e2 100644
---- a/apps/readest-app/src/types/settings.ts
-+++ b/apps/readest-app/src/types/settings.ts
-@@ -482,6 +482,12 @@ export interface SystemSettings {
-   libraryHideCovers: boolean;
-   /** Show the recently-read carousel at the top of the library (issue #3797). */
-   libraryRecentShelfEnabled: boolean;
-+  /**
-+   * Per-book timestamps (keyed by book hash) at which the user hid a book from
-+   * the recently-read shelf. A book stays hidden until it is read again and its
-+   * `updatedAt` moves past this moment (see `isRecentShelfBookVisible`).
-+   */
-+  libraryRecentShelfHiddenAt: Record<string, number>;
-   /**
-    * Library page background texture, configured independently from the reader
-    * background (issue #4743). When any of these is undefined the library
+diff --git a/apps/readest-app/src/helpers/updater.ts b/apps/readest-app/src/helpers/updater.ts
+index f0c625a..9f1caaf 100644
+--- a/apps/readest-app/src/helpers/updater.ts
++++ b/apps/readest-app/src/helpers/updater.ts
+@@ -149,6 +149,11 @@ export const checkForAppUpdates = async (
+   isAutoCheck = true,
+   updateChannel: 'stable' | 'nightly' = 'stable',
+ ): Promise<boolean> => {
++  // Readest GMod: disable official upstream update checks/installs on all
++  // platforms (Windows, Linux, Android) so official Readest cannot overwrite
++  // this modded build.
++  const GMOD_UPDATER_DISABLED = true;
++  if (GMOD_UPDATER_DISABLED) return false;
+   const lastCheck = localStorage.getItem(LAST_CHECK_KEY);
+   const now = Date.now();
+   if (isAutoCheck && lastCheck && now - parseInt(lastCheck, 10) < CHECK_UPDATE_INTERVAL_SEC * 1000)
 diff --git a/apps/readest-app/src/utils/access.ts b/apps/readest-app/src/utils/access.ts
-index 6674406c9..0968141ae 100644
+index abd9343..3c94710 100644
 --- a/apps/readest-app/src/utils/access.ts
 +++ b/apps/readest-app/src/utils/access.ts
-@@ -66,7 +66,7 @@ export const isCloudSyncInPlan = (plan: UserPlan, customizationPurchased: boolea
+@@ -71,7 +71,7 @@ export const isCloudSyncInPlan = (plan: UserPlan, customizationPurchased: boolea
   * Every gate goes through {@link isCloudSyncAllowed}, so this flag is the
   * whole toggle.
   */

@@ -58,14 +58,12 @@ const LOCALES = 'apps/readest-app/public/locales/';
  */
 const NON_BUILD_SUBMODULES = ['apps/readest-app/.claude/skills/gstack'];
 const VENDOR_LEAVES = [
-  'prepare-public-vendor',
-  'copy-pdfjs-js',
+  'prepare-vendor',
+  'copy-pdfjs-worker',
   'copy-pdfjs-wasm',
   'copy-pdfjs-fonts',
   'copy-flatten-pdfjs-annotation-layer-css',
   'copy-flatten-pdfjs-text-layer-css',
-  'copy-simplecc',
-  'copy-jieba',
 ];
 
 const q = (p) => `"${p}"`; // quote a path for the shell (handles the space in the folder name)
@@ -605,7 +603,7 @@ async function buildInWork(onLine, release = false) {
   onLine('==> Install dependencies');
   if (await sh(`${PNPM} install`, {}, onLine)) return fail(onLine, 'pnpm install');
 
-  if (IS_WIN) await sh('taskkill /F /IM readest.exe', {}, onLine);
+  if (IS_WIN) await sh('taskkill /F /IM readest-gmod.exe', {}, onLine);
 
   onLine('==> Vendor wasm/pdfjs artifacts');
   for (const leaf of VENDOR_LEAVES)
@@ -630,7 +628,7 @@ async function buildInWork(onLine, release = false) {
 
   // Copy the portable exe into work/output/ alongside the APK — both deliverables
   // live in one place (the build leaves the exe deep under target/<profile>/).
-  const builtExe = join(WORK_DIR, 'target', release ? 'release' : 'debug', 'readest.exe');
+  const builtExe = join(WORK_DIR, 'target', release ? 'release' : 'debug', 'readest-gmod.exe');
   await mkdir(ANDROID_OUTPUT_DIR, { recursive: true });
   await cp(builtExe, join(ANDROID_OUTPUT_DIR, EXE_FILENAME));
   onLine(`==> Built exe: ${join(ANDROID_OUTPUT_DIR, EXE_FILENAME)}`);

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=Readest GMod
+GenericName=E-Book Reader
+Comment=Readest e-book reader with personal Google Drive sync
+Exec=/usr/bin/readest-gmod %U
+Icon=readest-gmod
+Terminal=false
+Type=Application
+Categories=Office;Viewer;Literature;
+Keywords=ebook;epub;pdf;mobi;reader;readest;gdrive;
+StartupNotify=true
+StartupWMClass=com.readestgmod.app
+MimeType=application/epub+zip;application/pdf;application/x-mobipocket-ebook;application/vnd.amazon.ebook;application/vnd.amazon.mobi8-ebook;application/x-fictionbook+xml;application/vnd.comicbook+zip;text/plain;text/markdown;application/x-readest-books;x-scheme-handler/readest-gmod;x-scheme-handler/readest-gmod-onedrive;x-scheme-handler/com.googleusercontent.apps.433627266031-77n0mfpr6e88vv80luhiafp9h07kh8lb;

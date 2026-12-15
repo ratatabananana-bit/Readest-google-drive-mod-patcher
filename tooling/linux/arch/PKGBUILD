@@ -1,0 +1,132 @@
+# Maintainer: Personal Readest GMod Build
+pkgname=readest-gmod
+pkgver=0.12.26
+pkgrel=1
+pkgdesc="Readest e-book reader with personal Google Drive sync (GMod, Wayland/Hyprland native)"
+arch=('x86_64')
+url="https://github.com/readest/readest"
+license=('AGPL-3.0-or-later')
+depends=(
+  'webkit2gtk-4.1'
+  'gtk3'
+  'libsoup3'
+  'glib2'
+  'cairo'
+  'gdk-pixbuf2'
+  'pango'
+  'fontconfig'
+  'wayland'
+  'alsa-lib'
+  'hicolor-icon-theme'
+  'xdg-utils'
+  'xdg-desktop-portal'
+  'libsecret'
+)
+optdepends=(
+  'gnome-keyring: Secret Service daemon for persistent Google Drive OAuth tokens on Hyprland/Wayland'
+  'xdg-desktop-portal-hyprland: native file dialog portal for Hyprland'
+  'xdg-desktop-portal-gtk: GTK file dialog portal fallback'
+)
+makedepends=(
+  'git'
+  'rust'
+  'cargo'
+  'nodejs'
+  'pnpm'
+  'pkgconf'
+  'clang'
+  'lld'
+  'openssl'
+  'librsvg'
+  'patchelf'
+)
+install=readest-gmod.install
+options=('!lto')
+
+# Source tree is supplied via READEST_GMOD_SRC (local prepared patched checkout)
+# or cloned/patched automatically when building standalone.
+source=(
+  'readest-gmod.desktop'
+)
+sha256sums=('SKIP')
+
+_resolve_src() {
+  if [[ -n "${READEST_GMOD_SRC:-}" && -d "${READEST_GMOD_SRC}" ]]; then
+    echo "${READEST_GMOD_SRC}"
+  else
+    echo "${srcdir}/readest-src"
+  fi
+}
+
+prepare() {
+  local src
+  src="$(_resolve_src)"
+  if [[ ! -d "${src}" ]]; then
+    echo "ERROR: Set READEST_GMOD_SRC to a prepared Readest GMod source tree (see scripts/build-arch.sh)" >&2
+    return 1
+  fi
+}
+
+build() {
+  local src app_dir
+  src="$(_resolve_src)"
+  app_dir="${src}/apps/readest-app"
+
+  export CARGO_TARGET_DIR="${READEST_CARGO_TARGET_DIR:-${srcdir}/cargo-target}"
+  export NEXT_PUBLIC_DISABLE_UPDATER="true"
+  export READEST_DISABLE_UPDATER="1"
+  export NODE_OPTIONS="--max-old-space-size=8192"
+
+  # Build frontend if not already built
+  if [[ ! -f "${app_dir}/out/index.html" ]]; then
+    cd "${src}"
+    pnpm install --frozen-lockfile
+    cd "${app_dir}"
+    pnpm run setup-vendors
+    pnpm run build
+  fi
+
+  # Build native Linux binary with Wry/WebKitGTK (native Wayland/Hyprland, no XWayland/CEF required)
+  if [[ -f "${app_dir}/.env.tauri" ]]; then
+    set -a
+    # shellcheck disable=SC1090
+    source <(tr -d '\r' < "${app_dir}/.env.tauri")
+    set +a
+  fi
+  cd "${app_dir}/src-tauri"
+  cargo build --release --manifest-path "${app_dir}/src-tauri/Cargo.toml" --bins --features tauri/custom-protocol
+  if [[ -f "${CARGO_TARGET_DIR}/release/Readest" ]]; then
+    install -Dm755 "${CARGO_TARGET_DIR}/release/Readest" "${CARGO_TARGET_DIR}/release/readest-gmod"
+  fi
+}
+
+package() {
+  local src app_dir target_dir bin_path
+  src="$(_resolve_src)"
+  app_dir="${src}/apps/readest-app"
+  target_dir="${READEST_CARGO_TARGET_DIR:-${srcdir}/cargo-target}"
+  bin_path="${target_dir}/release/readest-gmod"
+
+  install -Dm755 "${bin_path}" "${pkgdir}/usr/bin/readest-gmod"
+
+  # Desktop entry (with Google OAuth reverse-DNS x-scheme-handler)
+  install -Dm644 "${srcdir}/readest-gmod.desktop" \
+    "${pkgdir}/usr/share/applications/readest-gmod.desktop"
+
+  # Icons
+  install -Dm644 "${app_dir}/src-tauri/icons/32x32.png" \
+    "${pkgdir}/usr/share/icons/hicolor/32x32/apps/readest-gmod.png"
+  install -Dm644 "${app_dir}/src-tauri/icons/128x128.png" \
+    "${pkgdir}/usr/share/icons/hicolor/128x128/apps/readest-gmod.png"
+  install -Dm644 "${app_dir}/src-tauri/icons/128x128@2x.png" \
+    "${pkgdir}/usr/share/icons/hicolor/256x256/apps/readest-gmod.png"
+  if [[ -f "${READEST_GMOD_SVG_ICON:-}" ]]; then
+    install -Dm644 "${READEST_GMOD_SVG_ICON}" \
+      "${pkgdir}/usr/share/icons/hicolor/scalable/apps/readest-gmod.svg"
+  fi
+
+  # AGPL-3.0 license
+  if [[ -f "${src}/LICENSE" ]]; then
+    install -Dm644 "${src}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  fi
+}

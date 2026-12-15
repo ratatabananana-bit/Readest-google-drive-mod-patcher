@@ -1,0 +1,28 @@
+post_install() {
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications || true
+  fi
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+  fi
+  echo ""
+  echo "==> Readest GMod installed."
+  echo "    - On Hyprland/Wayland, ensure a Secret Service daemon (e.g. gnome-keyring)"
+  echo "      is running so Google Drive OAuth refresh tokens persist across restarts."
+  echo "    - If WebKitGTK shows a blank window on NVIDIA + Wayland, launch with:"
+  echo "      WEBKIT_DISABLE_DMABUF_RENDERER=1 readest-gmod"
+  echo ""
+}
+
+post_upgrade() {
+  post_install
+}
+
+post_remove() {
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications || true
+  fi
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+  fi
+}
